@@ -5,6 +5,7 @@ description = "Windows development prototype for the IMX6 face detection project
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
+    "ncnn>=1.0.20261020,<2",
     "numpy>=1.24",
     "opencv-python>=4.10,<5",
     "PySide6-Essentials>=6.8",

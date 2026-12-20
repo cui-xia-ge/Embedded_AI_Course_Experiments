@@ -11,10 +11,12 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+import ncnn
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QFont, QFontDatabase, QImage, QKeySequence, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QFormLayout,
     QFrame,
@@ -30,6 +32,10 @@ from PySide6.QtWidgets import (
 
 ROOT = Path(__file__).resolve().parent
 MODEL_PATH = ROOT / "models" / "face_detection_yunet_2023mar.onnx"
+YUNET_PARAM_PATH = ROOT / "models" / "yunet_2023mar.ncnn.param"
+YUNET_BIN_PATH = ROOT / "models" / "yunet_2023mar.ncnn.bin"
+SCRFD_PARAM_PATH = ROOT / "models" / "scrfd_500m.ncnn.param"
+SCRFD_BIN_PATH = ROOT / "models" / "scrfd_500m.ncnn.bin"
 CAPTURE_DIR = ROOT / "outputs"
 IDENTITY_PATH = ROOT / "config" / "identity.json"
 INPUT_SIZE = (640, 640)
@@ -132,7 +138,7 @@ class CameraReader(threading.Thread):
             self.join(timeout=1)
 
 
-class YuNetDetector:
+class YuNetOpenCVReference:
     def __init__(self, model_path: Path):
         if not model_path.is_file():
             raise FileNotFoundError(f"找不到 YuNet 模型文件：{model_path}")
@@ -154,6 +160,7 @@ class YuNetDetector:
         )
 
     def detect(self, snapshot: DetectionSnapshot) -> DetectionResult:
+        started_at = time.perf_counter()
         height, width = snapshot.bgr.shape[:2]
         scale = min(INPUT_SIZE[0] / width, INPUT_SIZE[1] / height)
         resized_width = max(1, round(width * scale))
@@ -169,9 +176,7 @@ class YuNetDetector:
         padded[padding_y : padding_y + resized_height, padding_x : padding_x + resized_width] = resized_frame
         self.detector.setInputSize(INPUT_SIZE)
 
-        start = time.perf_counter()
         _, rows = self.detector.detect(padded)
-        infer_ms = (time.perf_counter() - start) * 1000
 
         faces = []
         if rows is not None:
@@ -186,11 +191,204 @@ class YuNetDetector:
                     )
                 )
 
+        infer_ms = (time.perf_counter() - started_at) * 1000
         return DetectionResult(snapshot.sequence, time.perf_counter(), tuple(faces), infer_ms)
 
 
+class YuNetDetector:
+    INPUT_SIZE = (640, 640)
+    STRIDES = (8, 16, 32)
+    SCORE_THRESHOLD = 0.50
+    NMS_THRESHOLD = 0.45
+
+    def __init__(self, param_path: Path, bin_path: Path):
+        if not param_path.is_file():
+            raise FileNotFoundError(f"找不到 YuNet 参数文件：{param_path}")
+        if not bin_path.is_file():
+            raise FileNotFoundError(f"找不到 YuNet 权重文件：{bin_path}")
+
+        self.net = ncnn.Net()
+        self.net.opt.num_threads = 2
+        if self.net.load_param(str(param_path)) != 0:
+            raise RuntimeError(f"ncnn 无法加载 YuNet 参数文件：{param_path}")
+        if self.net.load_model(str(bin_path)) != 0:
+            raise RuntimeError(f"ncnn 无法加载 YuNet 权重文件：{bin_path}")
+
+    def detect(self, snapshot: DetectionSnapshot) -> DetectionResult:
+        started_at = time.perf_counter()
+        height, width = snapshot.bgr.shape[:2]
+        input_width, input_height = self.INPUT_SIZE
+        scale = min(input_width / width, input_height / height)
+        resized_width = max(1, round(width * scale))
+        resized_height = max(1, round(height * scale))
+        resized = cv2.resize(snapshot.bgr, (resized_width, resized_height), interpolation=cv2.INTER_LINEAR)
+        padding_x = (input_width - resized_width) // 2
+        padding_y = (input_height - resized_height) // 2
+        padded = np.zeros((input_height, input_width, 3), dtype=np.uint8)
+        padded[padding_y : padding_y + resized_height, padding_x : padding_x + resized_width] = resized
+        padded = np.ascontiguousarray(padded)
+
+        input_mat = ncnn.Mat.from_pixels(
+            padded,
+            ncnn.Mat.PixelType.PIXEL_BGR,
+            input_width,
+            input_height,
+        )
+        extractor = self.net.create_extractor()
+        if extractor.input("in0", input_mat) != 0:
+            raise RuntimeError("ncnn 无法提交 YuNet 输入图像")
+
+        candidates: list[tuple[float, float, float, float, float]] = []
+        for level, stride in enumerate(self.STRIDES):
+            cls_status, cls_mat = extractor.extract(f"out{level}")
+            obj_status, obj_mat = extractor.extract(f"out{level + 3}")
+            box_status, box_mat = extractor.extract(f"out{level + 6}")
+            if cls_status != 0 or obj_status != 0 or box_status != 0:
+                raise RuntimeError(f"ncnn 无法提取 YuNet 第 {stride} 层输出")
+
+            cls_scores = np.clip(cls_mat.numpy().reshape(-1), 0.0, 1.0)
+            obj_scores = np.clip(obj_mat.numpy().reshape(-1), 0.0, 1.0)
+            scores = np.sqrt(cls_scores * obj_scores)
+            boxes = box_mat.numpy().reshape(-1, 4)
+            cols = input_width // stride
+            rows = input_height // stride
+            for index in np.flatnonzero(scores >= self.SCORE_THRESHOLD):
+                row, col = divmod(int(index), cols)
+                cx = (col + float(boxes[index, 0])) * stride
+                cy = (row + float(boxes[index, 1])) * stride
+                box_width = float(np.exp(boxes[index, 2]) * stride)
+                box_height = float(np.exp(boxes[index, 3]) * stride)
+                left = (cx - box_width / 2 - padding_x) / scale
+                top = (cy - box_height / 2 - padding_y) / scale
+                candidates.append((left, top, box_width / scale, box_height / scale, float(scores[index])))
+
+        faces = self._nms(candidates)
+        infer_ms = (time.perf_counter() - started_at) * 1000
+        return DetectionResult(snapshot.sequence, time.perf_counter(), tuple(faces), infer_ms)
+
+    def _nms(self, candidates: list[tuple[float, float, float, float, float]]):
+        if not candidates:
+            return []
+        boxes = [list(face[:4]) for face in candidates]
+        scores = [face[4] for face in candidates]
+        kept_indices = cv2.dnn.NMSBoxes(
+            boxes,
+            scores,
+            self.SCORE_THRESHOLD,
+            self.NMS_THRESHOLD,
+            top_k=500,
+        )
+        if len(kept_indices) == 0:
+            return []
+        return [candidates[int(index)] for index in np.asarray(kept_indices).reshape(-1)]
+
+
+class SCRFDDetector:
+    """SCRFD-500M inference through ncnn with three-stride box decoding."""
+
+    INPUT_SIZE = (640, 640)
+    STRIDES = (8, 16, 32)
+    SCORE_THRESHOLD = 0.50
+    NMS_THRESHOLD = 0.40
+
+    def __init__(self, param_path: Path, bin_path: Path, input_size: tuple[int, int] = INPUT_SIZE):
+        if not param_path.is_file():
+            raise FileNotFoundError(f"找不到 SCRFD-500M 参数文件：{param_path}")
+        if not bin_path.is_file():
+            raise FileNotFoundError(f"找不到 SCRFD-500M 权重文件：{bin_path}")
+
+        self.net = ncnn.Net()
+        self.net.opt.num_threads = 2
+        if self.net.load_param(str(param_path)) != 0:
+            raise RuntimeError(f"ncnn 无法加载 SCRFD 参数文件：{param_path}")
+        if self.net.load_model(str(bin_path)) != 0:
+            raise RuntimeError(f"ncnn 无法加载 SCRFD 权重文件：{bin_path}")
+        self.output_pairs = (("412", "415"), ("474", "477"), ("536", "539"))
+        self.input_size = input_size
+        available_outputs = set(self.net.output_names())
+        expected_outputs = {name for pair in self.output_pairs for name in pair}
+        if not expected_outputs.issubset(available_outputs):
+            raise RuntimeError(f"SCRFD 模型输出层不匹配：{sorted(available_outputs)}")
+
+    def detect(self, snapshot: DetectionSnapshot) -> DetectionResult:
+        started_at = time.perf_counter()
+        height, width = snapshot.bgr.shape[:2]
+        input_width, input_height = self.input_size
+        scale = min(input_width / width, input_height / height)
+        resized_width = max(1, int(width * scale))
+        resized_height = max(1, int(height * scale))
+        resized = cv2.resize(snapshot.bgr, (resized_width, resized_height))
+        padded = np.zeros((input_height, input_width, 3), dtype=np.uint8)
+        padded[:resized_height, :resized_width] = resized
+        padded = np.ascontiguousarray(padded)
+        input_mat = ncnn.Mat.from_pixels(
+            padded,
+            ncnn.Mat.PixelType.PIXEL_BGR2RGB,
+            input_width,
+            input_height,
+        )
+        input_mat.substract_mean_normalize([127.5, 127.5, 127.5], [1.0 / 128.0] * 3)
+        extractor = self.net.create_extractor()
+        if extractor.input("input.1", input_mat) != 0:
+            raise RuntimeError("ncnn 无法提交 SCRFD 输入图像")
+
+        candidates: list[tuple[float, float, float, float, float]] = []
+        for stride, (score_name, box_name) in zip(self.STRIDES, self.output_pairs):
+            score_status, score_mat = extractor.extract(score_name)
+            box_status, box_mat = extractor.extract(box_name)
+            if score_status != 0 or box_status != 0:
+                raise RuntimeError(f"ncnn 无法提取 SCRFD 输出层 {score_name}/{box_name}")
+
+            score_grid = score_mat.numpy().transpose(1, 2, 0).reshape(-1)
+            box_grid = box_mat.numpy().transpose(1, 2, 0).reshape(-1, 2, 4)
+            scores = score_grid
+            distances = box_grid.reshape(-1, 4) * stride
+            grid_height = input_height // stride
+            grid_width = input_width // stride
+            centers = np.stack(np.mgrid[:grid_height, :grid_width][::-1], axis=-1)
+            centers = (centers * stride).astype(np.float32).reshape(-1, 2)
+            centers = np.repeat(centers, 2, axis=0)
+            selected = np.flatnonzero(scores >= self.SCORE_THRESHOLD)
+            if selected.size == 0:
+                continue
+
+            points = centers[selected]
+            boxes = distances[selected]
+            x1 = points[:, 0] - boxes[:, 0]
+            y1 = points[:, 1] - boxes[:, 1]
+            x2 = points[:, 0] + boxes[:, 2]
+            y2 = points[:, 1] + boxes[:, 3]
+            for index, score in enumerate(scores[selected]):
+                left = float(x1[index] / scale)
+                top = float(y1[index] / scale)
+                right = float(x2[index] / scale)
+                bottom = float(y2[index] / scale)
+                candidates.append((left, top, right - left, bottom - top, float(score)))
+
+        faces = self._nms(candidates)
+        infer_ms = (time.perf_counter() - started_at) * 1000
+        return DetectionResult(snapshot.sequence, time.perf_counter(), tuple(faces), infer_ms)
+
+    def _nms(self, candidates: list[tuple[float, float, float, float, float]]):
+        if not candidates:
+            return []
+
+        boxes = [list(face[:4]) for face in candidates]
+        scores = [face[4] for face in candidates]
+        kept_indices = cv2.dnn.NMSBoxes(
+            boxes,
+            scores,
+            self.SCORE_THRESHOLD,
+            self.NMS_THRESHOLD,
+            top_k=100,
+        )
+        if len(kept_indices) == 0:
+            return []
+        return [candidates[int(index)] for index in np.asarray(kept_indices).reshape(-1)]
+
+
 class DetectionWorker(threading.Thread):
-    def __init__(self, reader: CameraReader, detector: YuNetDetector):
+    def __init__(self, reader: CameraReader, detector: YuNetDetector | SCRFDDetector):
         super().__init__(name="face-detector", daemon=True)
         self.reader = reader
         self.detector = detector
@@ -213,7 +411,7 @@ class DetectionWorker(threading.Thread):
 
             try:
                 result = self.detector.detect(snapshot)
-            except cv2.error as error:
+            except Exception as error:
                 self.error = f"人脸检测失败：{error}"
                 return
 
@@ -359,8 +557,19 @@ class MainWindow(QMainWindow):
         self.camera_index = QSpinBox()
         self.camera_index.setRange(0, 12)
         self.camera_index.setValue(0)
+        self.model_selector = QComboBox()
+        self.model_selector.addItem("SCRFD-500M", "scrfd")
+        self.model_selector.addItem("YuNet", "yunet")
+        self.model_selector.currentIndexChanged.connect(self._update_model_controls)
+        self.scrfd_size_selector = QComboBox()
+        self.scrfd_size_selector.addItem("320 × 320（速度）", 320)
+        self.scrfd_size_selector.addItem("640 × 640（细节）", 640)
+        self.scrfd_size_selector.setCurrentIndex(1)
         camera_form = QFormLayout()
+        camera_form.addRow("检测模型", self.model_selector)
+        camera_form.addRow("SCRFD 输入尺寸", self.scrfd_size_selector)
         camera_form.addRow("摄像头编号", self.camera_index)
+        self._update_model_controls()
         panel_layout.addLayout(camera_form)
 
         self.open_camera_button = QPushButton("打开摄像头")
@@ -433,6 +642,9 @@ class MainWindow(QMainWindow):
         label.setStyleSheet("padding: 4px; color: #d5e2ea;")
         return label
 
+    def _update_model_controls(self) -> None:
+        self.scrfd_size_selector.setEnabled(self.model_selector.currentData() == "scrfd")
+
     def _build_shortcuts(self) -> None:
         actions = (
             ("开始／暂停", "Space", self.toggle_detection),
@@ -448,8 +660,13 @@ class MainWindow(QMainWindow):
     def _replace_source(self, source: int | str, kind: str) -> None:
         self._stop_source()
         try:
-            detector = YuNetDetector(MODEL_PATH)
-        except (FileNotFoundError, cv2.error) as error:
+            model_id = self.model_selector.currentData()
+            if model_id == "scrfd":
+                size = int(self.scrfd_size_selector.currentData())
+                detector = SCRFDDetector(SCRFD_PARAM_PATH, SCRFD_BIN_PATH, (size, size))
+            else:
+                detector = YuNetDetector(YUNET_PARAM_PATH, YUNET_BIN_PATH)
+        except Exception as error:
             QMessageBox.critical(self, "模型加载失败", str(error))
             self.status_label.setText("模型不可用")
             return
@@ -471,6 +688,8 @@ class MainWindow(QMainWindow):
         self.pause_button.setText("暂停检测")
         self.pause_button.setEnabled(True)
         self.capture_button.setEnabled(True)
+        self.model_selector.setEnabled(False)
+        self.scrfd_size_selector.setEnabled(False)
         self.status_label.setText("正在启动图像源")
         worker.start()
         reader.start()
@@ -608,6 +827,8 @@ class MainWindow(QMainWindow):
         self.status_label.setText("抓拍已保存到 outputs 文件夹")
 
     def _stop_source(self) -> None:
+        self.model_selector.setEnabled(True)
+        self._update_model_controls()
         if self.worker is not None:
             self.worker.stop()
             self.worker = None
