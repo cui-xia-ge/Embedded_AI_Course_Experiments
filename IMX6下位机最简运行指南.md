@@ -66,10 +66,10 @@ grep -H gpio-keys /sys/class/input/event*/device/name
 ./face_qt_camera
 ```
 
-默认打开 `/dev/video0`，请求 640×480，优先 YUYV，备选 MJPEG。按键自动查找 `gpio-keys`。若上面查到 USB 摄像头为 video1、按键为 event4，可改用：
+默认打开 `/dev/video2`，对应课程 `usbcamera.cpp` 中的 `cvCaptureFromCAM(2)`。程序通过 V4L2 请求 640×480，优先 YUYV，备选 MJPEG。按键自动查找 `gpio-keys`。旧版程序也可用 `./face_qt_camera /dev/video2` 指定摄像头。若确认按键为 event4，可同时指定两个设备：
 
 ```sh
-./face_qt_camera /dev/video1 /dev/input/event4
+./face_qt_camera /dev/video2 /dev/input/event4
 ```
 
 若 `ldd` 显示 `not found`，先补齐对应 ARM 运行库。若 Qt 提示无法连接显示器，在实验箱图形桌面的终端中进入 `/home/uptech` 运行同一启动命令。

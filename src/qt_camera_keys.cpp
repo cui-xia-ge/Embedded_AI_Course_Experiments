@@ -191,7 +191,9 @@ public:
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     Window window;
-    if (!window.start(argc > 1 ? argv[1] : "/dev/video0", argc > 2 ? argv[2] : "")) return 2;
+    // The course usbcamera example selects this USB camera with cvCaptureFromCAM(2).
+    const char* camera = argc > 1 ? argv[1] : "/dev/video2";
+    if (!window.start(camera, argc > 2 ? argv[2] : "")) return 2;
     window.showFullScreen();
     return app.exec();
 }
