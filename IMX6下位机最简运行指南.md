@@ -2,7 +2,7 @@
 
 ## 快速启动（已完成 ARM 交叉编译，待上板验证）
 
-用 Xshell 的 `ssh.xsh` 连接实验箱，将 Windows 的 `my_test/artifacts/imx6-face.tar.gz` 上传到 `/home/uptech/`。包内有两个新版程序、四个模型文件和样图。解压会更新同名文件。
+用 Xshell 的 `ssh.xsh` 连接实验箱，将 Windows 的 `my_test/artifacts/imx6-face.tar.gz` 上传到 `/home/uptech/`。包内有两个新版程序、四个模型文件、中文字体 SimHei.ttf 和样图。解压会更新同名文件。
 
 ```sh
 cd /home/uptech
@@ -50,7 +50,7 @@ else
 fi
 ```
 
-构建成功且输出显示 ARM ELF 后，将虚拟机中的 `/home/uptech/faceproj/qt-release/build-arm/face_qt_camera` 经主机中转上传至实验箱 `/home/uptech/face_qt_camera`。实时演示只需这个程序和第 1 节的 4 个模型文件。
+构建成功且输出显示 ARM ELF 后，将虚拟机中的 `/home/uptech/faceproj/qt-release/build-arm/face_qt_camera` 经主机中转上传至实验箱 `/home/uptech/face_qt_camera`。请同时把课程目录 `实验代码/第三章/实验四 决策树/SimHei.ttf` 上传到程序同目录，并完成第 1 节的模型上传。
 
 ## 3. 在实验箱启动实时检测
 
@@ -76,18 +76,18 @@ grep -H gpio-keys /sys/class/input/event*/device/name
 
 ### 演示检查
 
-让人脸进入和离开画面，观察检测框与 Faces 数量变化。默认启用 SCRFD 320。终端的 `pause/capture/model/stats` 后列出按键码，默认按码值升序取前四个，实体键顺序以按下时打印的 `key` 为准。
+核对顶部显示崔晓耕 2024211918 和邱玉玺 2024211664。默认启用 SCRFD 320，观察人脸框和人数变化。按钮下方显示实际绑定的 Linux 键码，默认按码值升序取前四个。按下实体键时查看屏幕反馈，未绑定的键也会显示键码。
 
 | 映射顺序 | 操作 |
 | --- | --- |
 | 1 | 暂停或恢复检测，预览继续 |
 | 2 | 抓拍，在 `/home/uptech/` 保存时间戳命名的 PNG |
-| 3 | 循环切换 SCRFD 320 → YuNet 640 → SCRFD 640 |
+| 3 | 循环切换 SCRFD 320 → SCRFD 160 → YuNet 640 → SCRFD 640 |
 | 4 | 显示或隐藏性能数据 |
 
-如需调整顺序，将实测的四个十进制键码按上述功能顺序填入 `FACE_KEYS`，例如 `FACE_KEYS=30,31,32,33 ./face_qt_camera`。点击界面 **Exit** 退出。
+如需调整顺序，将实测的四个十进制键码按上述功能顺序填入 `FACE_KEYS`，例如 `FACE_KEYS=30,31,32,33 ./face_qt_camera`。点击界面 **退出** 退出。
 
-开启检测后观察 `preview` 和 `detect`，目标分别为 ≥15 帧/秒和 ≥10 次/秒。逐档记录实测值。
+开启检测后观察 “预览”和“检测”，目标分别为 ≥15 帧/秒和 ≥10 次/秒。逐档记录实测值。
 
 ## 4. 可选：用静态图片测试模型
 
@@ -103,6 +103,7 @@ grep -H gpio-keys /sys/class/input/event*/device/name
 ```sh
 cd /home/uptech
 chmod +x face_model_smoke-arm
+./face_model_smoke-arm scrfd models/sample.jpg models 160
 ./face_model_smoke-arm scrfd models/sample.jpg models 320
 ./face_model_smoke-arm yunet models/sample.jpg models
 ```

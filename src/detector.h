@@ -87,11 +87,11 @@ std::vector<Face> suppress_overlaps(std::vector<Face> faces, float threshold) {
 
 bool load_model(ncnn::Net& net, const std::string& param_path, const std::string& bin_path) {
     if (net.load_param(param_path.c_str()) != 0) {
-        std::cerr << "failed to load param file: " << param_path << std::endl;
+        std::cerr << "参数文件加载失败：" << param_path << std::endl;
         return false;
     }
     if (net.load_model(bin_path.c_str()) != 0) {
-        std::cerr << "failed to load model file: " << bin_path << std::endl;
+        std::cerr << "模型文件加载失败：" << bin_path << std::endl;
         return false;
     }
     return true;
@@ -111,7 +111,7 @@ std::vector<Face> detect_scrfd(ncnn::Net& net, const QImage& source, int input_s
 
     ncnn::Extractor extractor = net.create_extractor();
     if (extractor.input("input.1", input) != 0) {
-        throw std::runtime_error("failed to submit SCRFD input");
+        throw std::runtime_error("SCRFD 输入失败");
     }
 
     const int strides[3] = {8, 16, 32};
@@ -124,7 +124,7 @@ std::vector<Face> detect_scrfd(ncnn::Net& net, const QImage& source, int input_s
         ncnn::Mat boxes;
         if (extractor.extract(score_names[level], scores) != 0 ||
             extractor.extract(box_names[level], boxes) != 0) {
-            throw std::runtime_error("failed to extract SCRFD output");
+            throw std::runtime_error("SCRFD 输出读取失败");
         }
 
         const int stride = strides[level];
@@ -170,7 +170,7 @@ std::vector<Face> detect_yunet(ncnn::Net& net, const QImage& source) {
 
     ncnn::Extractor extractor = net.create_extractor();
     if (extractor.input("in0", input) != 0) {
-        throw std::runtime_error("failed to submit YuNet input");
+        throw std::runtime_error("YuNet 输入失败");
     }
 
     const int strides[3] = {8, 16, 32};
@@ -182,7 +182,7 @@ std::vector<Face> detect_yunet(ncnn::Net& net, const QImage& source) {
         if (extractor.extract(("out" + std::to_string(level)).c_str(), cls) != 0 ||
             extractor.extract(("out" + std::to_string(level + 3)).c_str(), objectness) != 0 ||
             extractor.extract(("out" + std::to_string(level + 6)).c_str(), box) != 0) {
-            throw std::runtime_error("failed to extract YuNet output");
+            throw std::runtime_error("YuNet 输出读取失败");
         }
 
         const int stride = strides[level];

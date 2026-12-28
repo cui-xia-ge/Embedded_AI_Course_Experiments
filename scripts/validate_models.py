@@ -77,6 +77,7 @@ def main() -> int:
     results = [
         summarize("SCRFD-500M ncnn 320x320", SCRFDDetector(param_path, bin_path, (320, 320)), frame),
         summarize("SCRFD-500M ncnn 640x640", SCRFDDetector(param_path, bin_path, (640, 640)), frame),
+        summarize("SCRFD-500M ncnn 160x160", SCRFDDetector(param_path, bin_path, (160, 160)), frame),
     ]
     yunet_result = summarize(
         "YuNet ncnn",

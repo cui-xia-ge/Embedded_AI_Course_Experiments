@@ -21,8 +21,8 @@ int main(int argc, char** argv) {
         return 2;
     }
     const int input_size = argc == 5 ? std::stoi(argv[4]) : 640;
-    if (is_scrfd && input_size != 320 && input_size != 640) {
-        std::cerr << "SCRFD input size must be 320 or 640" << std::endl;
+    if (is_scrfd && input_size != 160 && input_size != 320 && input_size != 640) {
+        std::cerr << "SCRFD 输入尺寸应为 160、320 或 640" << std::endl;
         return 2;
     }
 
