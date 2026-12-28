@@ -17,4 +17,6 @@ add_executable(face_model_smoke src/arm_model_smoke.cpp)
 target_link_libraries(face_model_smoke PRIVATE ncnn "${QT5_CORE}" "${QT5_GUI}")
 
 add_executable(face_qt_camera src/qt_camera_keys.cpp)
-target_link_libraries(face_qt_camera PRIVATE "${QT5_CORE}" "${QT5_GUI}")
+find_library(QT5_WIDGETS Qt5Widgets PATHS "${QT5_SYSROOT}/usr/lib" NO_DEFAULT_PATH)
+target_include_directories(face_qt_camera PRIVATE "${QT5_INCLUDE_DIR}/QtWidgets")
+target_link_libraries(face_qt_camera PRIVATE ncnn "${QT5_WIDGETS}" "${QT5_GUI}" "${QT5_CORE}" pthread)

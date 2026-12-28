@@ -1,103 +1,111 @@
 # IMX6 下位机最简运行指南
 
-## 1. 需要传输的文件
+## 快速启动（已完成 ARM 交叉编译，待上板验证）
 
-在下位机建立目录：
-
-```sh
-mkdir -p /root/face_model_smoke/models
-```
-
-传输以下文件：
-
-```
-my_test/artifacts/face_model_smoke-arm
-my_test/models/scrfd_500m.ncnn.param
-my_test/models/scrfd_500m.ncnn.bin
-my_test/models/yunet_2023mar.ncnn.param
-my_test/models/yunet_2023mar.ncnn.bin
-my_test/models/sample.jpg
-```
-
-下位机目录应为：
-
-```
-/root/face_model_smoke/
-├── face_model_smoke
-└── models/
-    ├── sample.jpg
-    ├── scrfd_500m.ncnn.param
-    ├── scrfd_500m.ncnn.bin
-    ├── yunet_2023mar.ncnn.param
-    └── yunet_2023mar.ncnn.bin
-```
-
-如果使用 SSH 从主机传输，可执行：
-
-```powershell
-scp .\my_test\artifacts\face_model_smoke-arm root@<下位机IP>:/root/face_model_smoke/face_model_smoke
-scp .\my_test\models\*.param root@<下位机IP>:/root/face_model_smoke/models/
-scp .\my_test\models\*.bin root@<下位机IP>:/root/face_model_smoke/models/
-scp .\my_test\models\sample.jpg root@<下位机IP>:/root/face_model_smoke/models/
-```
-
-## 2. 设置权限
-
-在下位机执行：
+用 Xshell 的 `ssh.xsh` 连接实验箱，将 Windows 的 `my_test/artifacts/imx6-face.tar.gz` 上传到 `/home/uptech/`。包内有两个新版程序、四个模型文件和样图。解压会更新同名文件。
 
 ```sh
-cd /root/face_model_smoke
-chmod +x face_model_smoke
+cd /home/uptech
+tar xzf imx6-face.tar.gz
+chmod +x face_qt_camera face_model_smoke-arm
+./face_qt_camera
 ```
 
-## 3. 运行 SCRFD
+直接看第 3 节的演示检查。静态测试可直接运行第 4 节命令。下文的分文件传输与重新编译仅供需要时使用。
+## 1. 连接实验箱，上传模型
 
-SCRFD 使用 320 输入尺寸时速度较快：
+在 Windows 用 Xshell 打开已配置的 `C:\Users\cuixi\AppData\Roaming\NetSarang\Xshell\Sessions\ssh.xsh`。以 uptech 登录实验箱后执行：
 
 ```sh
-cd /root/face_model_smoke
-./face_model_smoke scrfd models/sample.jpg models 320
+mkdir -p /home/uptech/models
+cd /home/uptech
+pwd
 ```
 
-也可以使用 640 输入尺寸：
+用配套文件传输工具将以下 4 个文件从 Windows 的 `my_test/models/` 上传到实验箱的 `/home/uptech/models/`。保留文件名，实时程序启动时会加载两套模型。
+
+```text
+scrfd_500m.ncnn.param
+scrfd_500m.ncnn.bin
+yunet_2023mar.ncnn.param
+yunet_2023mar.ncnn.bin
+```
+
+## 2. 仅在 VMware 的 Ubuntu 虚拟机上编译（已有新版 ARM 程序可跳过）
+
+若提示符是 `uptech@IMX6II`，请切换到 VMware 中的 Ubuntu 终端。两台机器的 `/home/uptech` 各自独立。若出现 `SDK environment not found`，先核对机器和 SDK 路径。
+
+将 Windows 的 `my_test/CMakeLists.txt`、`src/` 和 `scripts/build_arm_smoke.sh` 按原目录结构同步到课程 Ubuntu 虚拟机的 `/home/uptech/faceproj/qt-release/`。在虚拟机中执行：
 
 ```sh
-./face_model_smoke scrfd models/sample.jpg models 640
+# VMware Ubuntu 终端，预期架构为 x86_64
+hostname
+uname -m
+if [ "$(uname -m)" = x86_64 ]; then
+    cd /home/uptech/faceproj/qt-release &&
+    FACE_PROJECT_DIR="$PWD" bash scripts/build_arm_smoke.sh &&
+    file build-arm/face_qt_camera
+else
+    echo '请切换到 VMware 的 Ubuntu 虚拟机终端'
+fi
 ```
 
-## 4. 运行 YuNet
+构建成功且输出显示 ARM ELF 后，将虚拟机中的 `/home/uptech/faceproj/qt-release/build-arm/face_qt_camera` 经主机中转上传至实验箱 `/home/uptech/face_qt_camera`。实时演示只需这个程序和第 1 节的 4 个模型文件。
+
+## 3. 在实验箱启动实时检测
+
+接入 USB 摄像头，在 Xshell 实验箱会话中执行：
 
 ```sh
-cd /root/face_model_smoke
-./face_model_smoke yunet models/sample.jpg models
+# 实验箱 uptech@IMX6II
+cd /home/uptech
+chmod +x face_qt_camera
+ldd ./face_qt_camera | grep 'not found'
+grep -H . /sys/class/video4linux/video*/name
+grep -H gpio-keys /sys/class/input/event*/device/name
+./face_qt_camera
 ```
 
-## 5. 结果判断
-
-正常运行时会输出类似内容：
-
-```
-model=scrfd input=320 faces=...
-model=yunet input=640 faces=...
-```
-
-后续每一行是一个检测框：
-
-```
-x,y,width,height,score
-```
-
-如果提示找不到动态库，先执行：
+默认打开 `/dev/video0`，请求 640×480，优先 YUYV，备选 MJPEG。按键自动查找 `gpio-keys`。若上面查到 USB 摄像头为 video1、按键为 event4，可改用：
 
 ```sh
-export LD_LIBRARY_PATH=/usr/lib:/usr/local/lib:$LD_LIBRARY_PATH
+./face_qt_camera /dev/video1 /dev/input/event4
 ```
 
-然后重新运行命令。若实验箱已有课程示范程序使用的 ncnn 库，也可将该库所在目录加入 `LD_LIBRARY_PATH`。
+若 `ldd` 显示 `not found`，先补齐对应 ARM 运行库。若 Qt 提示无法连接显示器，在实验箱图形桌面的终端中进入 `/home/uptech` 运行同一启动命令。
 
-## 6. 当前限制
+### 演示检查
 
-Qt 摄像头和按键界面源码已加入工程，目标程序名为 `face_qt_camera`。它默认打开 `/dev/video0`，默认读取 `/dev/input/event4`，KEY_0 或 KEY_A 切换界面模型标签，ESC 或 Q 退出。
+让人脸进入和离开画面，观察检测框与 Faces 数量变化。默认启用 SCRFD 320。终端的 `pause/capture/model/stats` 后列出按键码，默认按码值升序取前四个，实体键顺序以按下时打印的 `key` 为准。
 
-该界面目标还需要在虚拟机重新交叉编译后传输到实验箱。当前 `face_model_smoke` 仍是已经验证的静态图片 ncnn 推理程序，摄像头界面源码尚未在实验箱上实测。
+| 映射顺序 | 操作 |
+| --- | --- |
+| 1 | 暂停或恢复检测，预览继续 |
+| 2 | 抓拍，在 `/home/uptech/` 保存时间戳命名的 PNG |
+| 3 | 循环切换 SCRFD 320 → YuNet 640 → SCRFD 640 |
+| 4 | 显示或隐藏性能数据 |
+
+如需调整顺序，将实测的四个十进制键码按上述功能顺序填入 `FACE_KEYS`，例如 `FACE_KEYS=30,31,32,33 ./face_qt_camera`。点击界面 **Exit** 退出。
+
+开启检测后观察 `preview` 和 `detect`，目标分别为 ≥15 帧/秒和 ≥10 次/秒。逐档记录实测值。
+
+## 4. 可选：用静态图片测试模型
+
+在第 1 节基础上，额外上传两个文件，保留原名：
+
+| Windows 文件（相对课程根目录） | 实验箱目标 |
+| --- | --- |
+| `my_test/artifacts/imx6-face.tar.gz 解压后的 face_model_smoke-arm` | `/home/uptech/face_model_smoke-arm` |
+| `实验代码/第四章/实验四 人脸检测/MTCNN/sample.jpg` | `/home/uptech/models/sample.jpg` |
+
+在 Xshell 实验箱会话中执行：
+
+```sh
+cd /home/uptech
+chmod +x face_model_smoke-arm
+./face_model_smoke-arm scrfd models/sample.jpg models 320
+./face_model_smoke-arm yunet models/sample.jpg models
+```
+
+查看输出中的 `model`、`input`、`faces` 及检测框 `x,y,width,height,score`。如需测试最新源码，完成第 2 节后将虚拟机的 `build-arm/face_model_smoke` 上传为 `/home/uptech/face_model_smoke-arm`，再执行上述命令。
 
