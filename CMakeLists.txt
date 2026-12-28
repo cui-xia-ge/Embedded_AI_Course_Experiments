@@ -15,3 +15,6 @@ find_library(QT5_GUI Qt5Gui PATHS "${QT5_SYSROOT}/usr/lib" NO_DEFAULT_PATH)
 
 add_executable(face_model_smoke src/arm_model_smoke.cpp)
 target_link_libraries(face_model_smoke PRIVATE ncnn "${QT5_CORE}" "${QT5_GUI}")
+
+add_executable(face_qt_camera src/qt_camera_keys.cpp)
+target_link_libraries(face_qt_camera PRIVATE "${QT5_CORE}" "${QT5_GUI}")

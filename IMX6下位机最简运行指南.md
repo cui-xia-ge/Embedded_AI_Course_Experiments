@@ -97,5 +97,7 @@ export LD_LIBRARY_PATH=/usr/lib:/usr/local/lib:$LD_LIBRARY_PATH
 
 ## 6. 当前限制
 
-该程序是静态图片冒烟程序，只用于确认 ARM 交叉编译、ncnn 模型加载和推理链路。它还没有接入 USB 摄像头、Qt 界面和按键驱动。
+Qt 摄像头和按键界面源码已加入工程，目标程序名为 `face_qt_camera`。它默认打开 `/dev/video0`，默认读取 `/dev/input/event4`，KEY_0 或 KEY_A 切换界面模型标签，ESC 或 Q 退出。
+
+该界面目标还需要在虚拟机重新交叉编译后传输到实验箱。当前 `face_model_smoke` 仍是已经验证的静态图片 ncnn 推理程序，摄像头界面源码尚未在实验箱上实测。
 
